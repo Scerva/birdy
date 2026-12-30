@@ -1,0 +1,7 @@
+{
+  "_help": "Assign boats to an operator by AIS name (exact, any case) or MMSI. Operators: nycf, sif, nyww, gov, seastreak. This always beats the app's own guess.",
+  "names": {
+    "sif": ["ALICE AUSTEN", "JOHN J MARCHI", "JOHN NOBLE", "JOHN A NOBLE", "ANDREW BARBERI", "ANDREW J BARBERI", "SAMUEL I NEWHOUSE", "GUY V MOLINARI", "SEN JOHN J MARCHI", "SENATOR JOHN J MARCHI", "SPIRIT OF AMERICA", "SSG MICHAEL H OLLIS", "SSG MICHAEL OLLIS", "SANDY GROUND", "DOROTHY DAY"]
+  },
+  "mmsi": {}
+}

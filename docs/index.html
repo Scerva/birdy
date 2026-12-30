@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NYC harbor live</title>
+<meta name="claude:search" content="A top-down map of New York Harbor with moving ferries, ships, weather and wildlife. Tap a boat for its speed, heading and next stop, filter by ferry operator, and watch the light change between day, dusk and night. A ferry tracker, ship tracker and harbor weather map.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light;--ink:#0d2b30;--panel:#fbfdfb;--line:#d3dfdb;--soft:#e8f0ec;--mute:#4b666a;--go:#0a56c9}
+:root.night{color-scheme:dark;--ink:#eaf4f2;--panel:#10272c;--line:#2a474d;--soft:#1c3a40;--mute:#a3bdbf;--go:#8ab8ff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;font:16px/1.4 Overpass,system-ui,sans-serif;color:var(--ink);background:#5fa6ab}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+#map{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+</style>
+</head>
+<body>
+<canvas id="map" tabindex="0" aria-label="Map of New York Harbor. Drag to move, pinch or scroll to zoom, arrow keys and plus or minus also work."></canvas>
+
+<style>
+header{position:fixed;left:max(16px,env(safe-area-inset-left));top:max(14px,env(safe-area-inset-top));pointer-events:none;color:var(--on);text-shadow:0 0 14px var(--halo),0 0 4px var(--halo)}
+header{--on:#0d2b30;--halo:#e9f2ee}.night header{--on:#f2f8f6;--halo:#07191e}
+h1{font-size:16px;font-weight:600;margin:0}
+#temp{font-size:60px;font-weight:800;line-height:1;margin:4px 0 0;letter-spacing:-.03em}
+#sky{font-weight:600;max-width:15em}#wind{font-size:15px}
+#alert{pointer-events:auto;margin-top:8px;max-width:17em;background:#b3261e;color:#fff;text-shadow:none;border-radius:8px;padding:6px 10px;font-size:14px;font-weight:600}
+#badge{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));background:var(--panel);border-radius:99px;padding:9px 14px 7px;font-size:14px;font-weight:600;min-height:44px;display:flex;align-items:center;gap:8px;box-shadow:0 2px 10px #0003}
+#badge i{width:9px;height:9px;border-radius:9px;background:#d98200;margin-top:-2px}#badge.live i{background:#12a150}#badge.bad i{background:#d3302f}
+#tools{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(14px,env(safe-area-inset-top)) + 56px);display:grid;background:var(--panel);border-radius:14px;box-shadow:0 2px 10px #0003;overflow:hidden}
+#tools button{width:46px;height:46px;display:grid;place-items:center;border-top:1px solid var(--line)}#tools button:first-child{border:0}
+#tools svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#tools [aria-pressed=true]{background:var(--go);color:var(--panel)}
+</style>
+<header>
+  <h1>New York Harbor, <span id="clock"></span></h1>
+  <p id="temp">–°</p>
+  <div id="sky">Loading weather</div>
+  <div id="wind"></div>
+  <div id="alert" hidden></div>
+</header>
+<button id="badge"><i></i><span id="mode">Connecting</span></button>
+<div id="tools">
+  <button id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button id="home" aria-label="Show the whole harbor"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button id="air" aria-label="Aerial photo" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5"/></svg></button>
+</div>
+
+<style>
+#sheet{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-radius:18px 18px 0 0;box-shadow:0 -4px 20px #0003;padding:12px 0 max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;max-height:62%}
+@media(min-width:720px){#sheet{left:16px;right:auto;bottom:16px;width:400px;border-radius:18px;max-height:66%}}
+#chips{display:flex;gap:8px;overflow-x:auto;padding:2px 16px 4px;scrollbar-width:none;flex:none}#chips::-webkit-scrollbar{display:none}
+#chips button{flex:none;min-height:44px;padding:4px 14px 2px;border-radius:99px;background:var(--soft);font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px}
+#chips button[aria-pressed=false]{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--mute)}
+#chips i{width:12px;height:12px;border-radius:12px;box-shadow:0 0 0 2px #fff}#chips [aria-pressed=false] i{opacity:.35}
+#body{overflow-y:auto;padding:8px 16px 0}
+#card h2{font-size:24px;line-height:1.1;margin:4px 0 2px}
+#card p{margin:2px 0;color:var(--mute)}
+#card dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;margin:12px 0}
+#card dt{font-size:13px;color:var(--mute)}#card dd{margin:0;font-size:20px;font-weight:800;line-height:1.2}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn{min-height:44px;padding:4px 16px 2px;border-radius:12px;background:var(--soft);font-weight:600;text-decoration:none;color:inherit;display:inline-flex;align-items:center}
+.btn[aria-pressed=true],.btn.main{background:var(--go);color:var(--panel)}
+#q{flex:1;min-width:140px;min-height:44px;border:1px solid var(--line);border-radius:12px;background:none;padding:4px 12px 2px}
+#list{list-style:none;margin:8px 0 0;padding:0}#list button{width:100%;display:flex;gap:10px;align-items:center;text-align:left;min-height:52px;border-top:1px solid var(--line);padding:6px 0}
+#list i{flex:none;width:12px;height:12px;border-radius:12px}#list b{display:block;font-weight:600;line-height:1.2}#list small{font-size:14px;color:var(--mute)}#list span:last-child{margin-left:auto;font-size:14px;white-space:nowrap}
+.src{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:8px 0;font-size:15px}
+#try{border-top:1px solid var(--line);margin-top:10px;padding-top:8px;font-size:14px;color:var(--mute)}#try .btn{font-size:14px;padding-inline:12px;color:var(--ink)}#try .btn[aria-pressed=true]{color:var(--panel)}
+#credit{font-size:13px;color:var(--mute);margin:10px 0 4px}
+</style>
+<section id="sheet" aria-label="Boats">
+  <div id="chips"></div>
+  <div id="body">
+    <div id="card"></div>
+    <div id="find" class="row"><input id="q" type="search" placeholder="Find a boat or route" aria-label="Find a boat or route"><button id="more" class="btn" aria-expanded="false">List</button></div>
+    <ul id="list" hidden></ul>
+  </div>
+</section>
+
+<script src="harbor-map.js"></script>
+<script src="config.js"></script>
+<script>
+{
+const $ = i => document.getElementById(i), M = window.HARBOR, TAU = Math.PI * 2;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const OPS = {
+  nycf: ['NYC Ferry', '#1557d6'], sif: ['Staten Island Ferry', '#f26a1b'], nyww: ['NY Waterway', '#c4206f'],
+  gov: ['Governors Island', '#6a3fb5'], seastreak: ['Seastreak', '#00806b'], passenger: ['Other passenger', '#0f8fa8'],
+  other: ['Ships and tugs', '#4a5a60'], wild: ['Wildlife', '#1d2f3a'] };
+const FERRY = o => !['passenger', 'other', 'wild'].includes(o);
+const X = lon => (lon - M.lon0) * M.kx, Y = lat => (M.lat0 - lat) * M.ky;
+
+// ---- state
+let boats = new Map(), wild = [], wx = null, demo = false, status = [], credit = [], sel = null, follow = false, view = 'list', radarImg = null;
+let off = { other: false }; try { off = JSON.parse(localStorage.harborOff) } catch {}
+let forceWx = null, forceSun = null, skew = 0;
+const now = () => Date.now() + skew;
+
+// ---- light: sun height over New York
+function sunHeight(t) {
+  const d = t / 864e5 + 2440587.5 - 2451545, r = Math.PI / 180, g = (357.529 + .98560028 * d) * r;
+  const L = (280.459 + .98564736 * d + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * r, e = 23.44 * r;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const H = (280.46062 + 360.98564737 * d - 74) * r - ra, f = 40.7 * r;
+  return Math.asin(Math.sin(f) * Math.sin(dec) + Math.cos(f) * Math.cos(dec) * Math.cos(H)) / r;
+}
+const LIGHT = [ // sun height, water, shallows, land, park, lines, city lights 0..1
+  [-9, [9, 38, 47], [18, 62, 71], [27, 52, 56], [24, 62, 52], [44, 74, 79], 1],
+  [-2, [70, 82, 118], [116, 112, 143], [176, 150, 150], [128, 138, 122], [128, 110, 126], .55],
+  [4, [104, 142, 160], [168, 182, 182], [232, 214, 198], [170, 192, 146], [205, 184, 168], 0],
+  [14, [74, 153, 160], [122, 188, 188], [232, 238, 226], [168, 208, 150], [205, 214, 200], 0]];
+function light() {
+  const h = forceSun ?? sunHeight(now()); let i = 0; while (i < LIGHT.length - 2 && h > LIGHT[i + 1][0]) i++;
+  const a = LIGHT[i], b = LIGHT[i + 1], k = Math.max(0, Math.min(1, (h - a[0]) / (b[0] - a[0])));
+  const gray = wx ? Math.min(.45, (wx.kind === 'clear' ? 0 : wx.cloud / 100) * (h < 0 ? .12 : .4)) : 0;
+  const c = n => { const v = a[n].map((x, j) => x + (b[n][j] - x) * k), m = (v[0] + v[1] + v[2]) / 3; return `rgb(${v.map(x => Math.round(x + (m - x) * gray))})` };
+  return { h, water: c(1), shoal: c(2), land: c(3), park: c(4), line: c(5), lamps: a[6] + (b[6] - a[6]) * k, night: h < -1 };
+}
+
+// ---- geometry, in metres
+const poly = (p, r) => { for (let i = 0; i < r.length; i += 2) i ? p.lineTo(r[i], r[i + 1]) : p.moveTo(r[0], r[1]); p.closePath() };
+const land = new Path2D, parks = new Path2D, hoods = new Path2D;
+M.land.forEach(g => g.forEach(r => poly(land, r))); M.parks.forEach(r => poly(parks, r)); M.hoods.forEach(r => poly(hoods, r));
+const BRIDGES = [[40.7083, -73.9993, 40.7038, -73.9938], [40.7098, -73.9925, 40.7046, -73.9883], [40.7152, -73.9775, 40.7116, -73.9665], [40.7587, -73.9612, 40.7549, -73.9472],
+  [40.6020, -74.0595, 40.6108, -74.0325], [40.8508, -73.9435, 40.8527, -73.9635], [40.8080, -73.7985, 40.7925, -73.7890], [40.8068, -73.8318, 40.7950, -73.8272], [40.6365, -74.1437, 40.6475, -74.1402], [40.5805, -73.8895, 40.5685, -73.8828]];
+const WATER = [['Hudson River', 40.785, -74.0005, -62, 11], ['Upper Bay', 40.664, -74.047, 0, 11], ['Lower Bay', 40.535, -74.07, 0, 10], ['Jamaica Bay', 40.606, -73.845, 0, 11.3], ['East River', 40.727, -73.9685, -78, 13], ['The Narrows', 40.612, -74.046, -70, 12.6], ['Long Island Sound', 40.832, -73.765, 0, 11.4]];
+const BORO = [['Manhattan', 40.763, -73.978], ['Brooklyn', 40.646, -73.950], ['Queens', 40.722, -73.82], ['The Bronx', 40.852, -73.875], ['Staten Island', 40.578, -74.148], ['Jersey City', 40.722, -74.068], ['Newark', 40.735, -74.17], ['Hoboken', 40.7455, -74.033]];
+
+// ---- view
+const cv = $('map'), g = cv.getContext('2d'); let W, H, D, cam = { x: 0, y: 0, z: .03 };
+const base = document.createElement('canvas'), bg = base.getContext('2d'); let baseKey = '';
+function size() { D = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; for (const c of [cv, base]) { c.width = W * D; c.height = H * D } baseKey = '' }
+const pad = () => { const r = $('sheet').getBoundingClientRect(); return W < 720 ? { l: 0, b: H - r.top } : { l: r.right, b: 0 } };
+function home() { const p = pad(), w = W - p.l, h = H - p.b, x0 = X(-74.075), x1 = X(-73.905), y0 = Y(40.80), y1 = Y(40.625); cam.z = Math.min(w / (x1 - x0), h / (y1 - y0)) * .98; look((x0 + x1) / 2, (y0 + y1) / 2) }
+function look(x, y) { const p = pad(); cam.x = x - p.l / 2 / cam.z; cam.y = y + p.b / 2 / cam.z; clampCam() }
+function clampCam() { const b = M.bounds; cam.z = Math.max(Math.min(W / (b[2] - b[0]), H / (b[3] - b[1])) * 1.02, Math.min(1.2, cam.z)); cam.x = Math.max(b[0], Math.min(b[2], cam.x)); cam.y = Math.max(b[1], Math.min(b[3], cam.y)) }
+const sx = x => (x - cam.x) * cam.z + W / 2, sy = y => (y - cam.y) * cam.z + H / 2;
+function zoom(k, px = W / 2, py = H / 2) { const x = cam.x + (px - W / 2) / cam.z, y = cam.y + (py - H / 2) / cam.z; cam.z *= k; clampCam(); cam.x = x - (px - W / 2) / cam.z; cam.y = y - (py - H / 2) / cam.z; clampCam() }
+const zl = () => Math.log2(cam.z * 156543 * .758); // about the same scale as web map zoom levels
+
+// city lights: random points on land, denser toward Manhattan. Texture, not real buildings.
+const lamps = []; { let s = 7; const R = () => (s = s * 16807 % 2147483647) / 2147483647, b = M.bounds, t = document.createElement('canvas').getContext('2d');
+  for (let i = 0; i < 26000 && lamps.length < 7000; i++) { const x = b[0] + R() * (b[2] - b[0]), y = b[1] + R() * (b[3] - b[1]), d = Math.hypot(x - X(-73.975), y - Y(40.75)); if (R() > 1.15 - d / 26000) continue; if (t.isPointInPath(land, x, y) && !t.isPointInPath(parks, x, y)) lamps.push(x, y, R()) } }
+
+// optional aerial photo: USGS, public domain. Live app only.
+let aerial = false; const tiles = new Map();
+function drawAerial(c) {
+  const z = Math.max(10, Math.min(16, Math.round(zl() + D - 1))), n = 2 ** z, tx = x => (M.lon0 + x / M.kx + 180) / 360 * n;
+  const ty = y => { const f = (M.lat0 - y / M.ky) * Math.PI / 180; return (1 - Math.asinh(Math.tan(f)) / Math.PI) / 2 * n };
+  const lon = t => t / n * 360 - 180, lat = t => Math.atan(Math.sinh(Math.PI * (1 - 2 * t / n))) * 180 / Math.PI, w = W / 2 / cam.z, h = H / 2 / cam.z;
+  for (let i = Math.floor(tx(cam.x - w)); i <= tx(cam.x + w); i++) for (let j = Math.floor(ty(cam.y - h)); j <= ty(cam.y + h); j++) {
+    const k = `${z}/${j}/${i}`; let m = tiles.get(k);
+    if (!m) { m = new Image; m.onload = () => { baseKey = '' }; m.src = `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${k}`; tiles.set(k, m); if (tiles.size > 500) tiles.delete(tiles.keys().next().value) }
+    if (m.complete && m.naturalWidth) { const x = X(lon(i)), y = Y(lat(j)); c.drawImage(m, x, y, X(lon(i + 1)) - x + 1 / cam.z, Y(lat(j + 1)) - y + 1 / cam.z) }
+  }
+}
+function drawBase(L) {
+  const key = [cam.x, cam.y, cam.z, W, H, L.water, L.lamps, aerial].join(); if (key === baseKey) return; baseKey = key;
+  const c = bg, world = () => c.setTransform(cam.z * D, 0, 0, cam.z * D, (W / 2 - cam.x * cam.z) * D, (H / 2 - cam.y * cam.z) * D), px = 1 / cam.z, z = zl();
+  c.setTransform(D, 0, 0, D, 0, 0); c.fillStyle = L.water; c.fillRect(0, 0, W, H); world(); c.lineJoin = 'round';
+  c.strokeStyle = L.shoal; for (const [m, a] of [[900, .16], [480, .22], [200, .4]]) { c.globalAlpha = a; c.lineWidth = m; c.stroke(land) } c.globalAlpha = 1;
+  c.save(); c.translate(1.5 * px, 2.5 * px); c.fillStyle = '#0003'; c.fill(land, 'evenodd'); c.restore();
+  c.fillStyle = L.land; c.fill(land, 'evenodd'); c.fillStyle = L.park; c.fill(parks);
+  if (z > 11) { c.strokeStyle = L.line; c.lineWidth = px * .8; c.globalAlpha = Math.min(1, z - 11); c.stroke(hoods); c.globalAlpha = 1 }
+  if (aerial) { drawAerial(c); c.setTransform(D, 0, 0, D, 0, 0); c.fillStyle = `rgba(6,24,36,${.62 * L.lamps})`; c.fillRect(0, 0, W, H); world() }
+  if (L.lamps > 0) { const r = Math.max(px * 1.25, 9), b = [cam.x - W / 2 * px, cam.x + W / 2 * px, cam.y - H / 2 * px, cam.y + H / 2 * px];
+    for (const [lo, hi, col] of [[0, .6, '#ffd9a0'], [.6, .9, '#fff3da'], [.9, 1, '#bfe3ff']]) { c.fillStyle = col; c.globalAlpha = L.lamps * .9; c.beginPath(); for (let i = 0; i < lamps.length; i += 3) { const x = lamps[i], y = lamps[i + 1], k = lamps[i + 2]; if (k < lo || k >= hi || x < b[0] || x > b[1] || y < b[2] || y > b[3]) continue; c.rect(x, y, r, r) } c.fill() } c.globalAlpha = 1 }
+  c.lineCap = 'round'; for (const [w, col] of [[Math.max(34, 3.4 * px), L.night ? '#0a1c22' : '#5d6f70'], [Math.max(20, 1.8 * px), L.night ? '#ffe6b8' : '#f7faf6']]) { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); for (const [a, b, d, e] of BRIDGES) { c.moveTo(X(b), Y(a)); c.lineTo(X(e), Y(d)) } c.stroke() }
+  c.setTransform(D, 0, 0, D, 0, 0); c.textAlign = 'center'; c.textBaseline = 'middle';
+  const text = (s, x, y, f, col, halo, rot) => { if (under(x, y)) return; c.save(); c.translate(x, y); if (rot) c.rotate(rot * Math.PI / 180); c.font = f; if (halo) { c.strokeStyle = halo; c.lineWidth = 3.5; c.strokeText(s, 0, 0) } c.fillStyle = col; c.fillText(s, 0, 0); c.restore() };
+  const F = 'Overpass,system-ui,sans-serif', ink = L.night || aerial ? '#dcebe8' : '#34504f', halo = aerial ? '#0a1c22' : L.land;
+  for (const [n, la, lo, r, mz] of WATER) if (z > mz - .8) text(n, sx(X(lo)), sy(Y(la)), `italic 600 14px ${F}`, L.night || aerial ? '#a9d0d3' : '#0f4a52', null, r);
+  if (z < 13.2) for (const [n, la, lo] of BORO) text(n, sx(X(lo)), sy(Y(la)), `800 ${z > 11.4 ? 18 : 14}px ${F}`, ink, halo);
+  const used = []; if (z >= 12.6) for (const [n, x, y, s] of M.names) { const a = sx(x), b = sy(y); if (a < -60 || a > W + 60 || b < 0 || b > H || s * cam.z < 46) continue; if (used.some(u => Math.abs(u[0] - a) < 92 && Math.abs(u[1] - b) < 20)) continue; used.push([a, b]); text(n, a, b, `600 13px ${F}`, ink, halo) }
+  for (const k in M.stops) { const s = M.stops[k]; if (k[0] === '_') continue; const a = sx(s.x), b = sy(s.y); c.beginPath(); c.arc(a, b, z > 12 ? 5 : 3.2, 0, TAU); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#0d2b30'; c.stroke(); if (z > 13) text(s.n, a, b - 14, `600 13px ${F}`, L.night || aerial ? '#fff' : '#0d2b30', L.night || aerial ? '#0a1c22' : '#f4f9f6') }
+}
+
+const under = (x, y) => x < 285 && y < 165;
+
+// ---- boats
+function upsert(list) {
+  const seen = new Set;
+  for (const b of list) { seen.add(b.id); const o = boats.get(b.id), x = X(b.lon), y = Y(b.lat);
+    const n = o || { px: x, py: y, trail: [], ang: null }; if (!o || o.at !== b.at) { n.trail.push([x, y, b.at]); if (n.trail.length > 90) n.trail.shift() }
+    Object.assign(n, b, { x, y }); const c = b.sog > .7 && b.cog != null ? b.cog : b.hdg ?? b.cog; if (c != null && c < 360) n.want = c * Math.PI / 180; n.ang ??= n.want ?? 0; boats.set(b.id, n) }
+  for (const k of boats.keys()) if (!seen.has(k)) boats.delete(k);
+}
+const age = b => Math.max(0, (now() - b.at) / 1000), stale = b => age(b) > (b.sog > 1 ? 60 : 420);
+const shown = b => !off[b.op];
+function step(dt) {
+  for (const b of boats.values()) {
+    let x = b.x, y = b.y; // carry a moving boat forward along its last course, 15 s at most
+    if (b.sog > 1 && b.cog != null) { const m = b.sog * .5144 * Math.min(15, age(b)); x += Math.sin(b.cog * Math.PI / 180) * m; y -= Math.cos(b.cog * Math.PI / 180) * m }
+    const k = Math.hypot(x - b.px, y - b.py) > 1200 ? 1 : 1 - Math.exp(-dt * 1.8); b.px += (x - b.px) * k; b.py += (y - b.py) * k;
+    if (b.want != null) b.ang += Math.atan2(Math.sin(b.want - b.ang), Math.cos(b.want - b.ang)) * (1 - Math.exp(-dt * 2.5));
+  }
+}
+function hull(c, l, w) { c.beginPath(); c.moveTo(0, -l / 2); c.bezierCurveTo(w * .55, -l * .3, w / 2, -l * .1, w / 2, l * .1); c.lineTo(w * .42, l / 2); c.lineTo(-w * .42, l / 2); c.lineTo(-w / 2, l * .1); c.bezierCurveTo(-w / 2, -l * .1, -w * .55, -l * .3, 0, -l / 2); c.closePath() }
+function drawBoats(L) {
+  const z = zl(), all = [...boats.values()].filter(shown).sort((a, b) => FERRY(a.op) - FERRY(b.op) || (a.id === sel) - (b.id === sel)), names = [];
+  for (const b of all) {
+    const x = sx(b.px), y = sy(b.py); if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
+    const f = FERRY(b.op), big = b.op === 'sif' ? 1.35 : f ? 1 : b.op === 'passenger' ? .8 : .68;
+    const l = Math.max(19 * big * (z < 11 ? .8 : 1), Math.min(b.len || 25, 400) * cam.z), w = Math.max(l * .3, 6.5 * big), on = b.id === sel;
+    g.globalAlpha = stale(b) ? .4 : 1;
+    if (on && b.trail.length > 1) { g.beginPath(); b.trail.forEach((t, i) => i ? g.lineTo(sx(t[0]), sy(t[1])) : g.moveTo(sx(t[0]), sy(t[1]))); g.lineTo(x, y); g.strokeStyle = OPS[b.op][1]; g.lineWidth = 3; g.setLineDash([2, 6]); g.lineCap = 'round'; g.stroke(); g.setLineDash([]) }
+    g.save(); g.translate(x, y);
+    if (on) { g.beginPath(); g.arc(0, 0, l * .85 + 4, 0, TAU); g.strokeStyle = L.night || aerial ? '#fff' : '#0d2b30'; g.lineWidth = 2.5; g.stroke() }
+    g.rotate(b.ang || 0);
+    if (b.sog > 2 && !stale(b)) { const k = Math.min(1, b.sog / 24) * l * 2.6 + 6, a = g.createLinearGradient(0, l * .3, 0, l * .3 + k); a.addColorStop(0, '#ffffffb0'); a.addColorStop(1, '#ffffff00'); g.fillStyle = a; g.beginPath(); g.moveTo(-w * .35, l * .35); g.lineTo(-w * .95, l * .3 + k); g.lineTo(0, l * .4 + k * .7); g.lineTo(w * .95, l * .3 + k); g.lineTo(w * .35, l * .35); g.fill() }
+    g.save(); g.translate(1.5, 2); hull(g, l, w); g.fillStyle = '#0004'; g.fill(); g.restore();
+    hull(g, l + 3, w + 3); g.fillStyle = '#fff'; g.fill(); hull(g, l - .5, w - .5); g.fillStyle = OPS[b.op][1]; g.fill();
+    g.fillStyle = '#ffffffd9'; g.fillRect(-w * .2, -l * .06, w * .4, l * .3);
+    g.restore(); g.globalAlpha = 1;
+    if ((on || f && z > 12.3) && !under(x, y) && !names.some(n => Math.abs(n[0] - x) < 90 && Math.abs(n[1] - y) < 18)) { names.push([x, y]); g.font = '600 13px Overpass,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = L.night || aerial ? '#0a1c22' : '#fff'; g.strokeText(b.name, x, y + l / 2 + 13); g.fillStyle = L.night || aerial ? '#fff' : '#0d2b30'; g.fillText(b.name, x, y + l / 2 + 13) }
+  }
+}
+const FIG = { // little top-down animals
+  whale: new Path2D('M0-13C5-11 5-2 3 4L2 9 8 13 0 11.500-8 13-2 9-3 4C-5-2-5-11 0-13ZM4-4 10 1 4 0ZM-4-4-10 1-4 0Z'),
+  seal: new Path2D('M0-10C3-10 3-7 3.500-4 6 1 3 6 1 9L5 12 0 11-5 12-1 9C-3 6-6 1-3.500-4-3-7-3-10 0-10ZM4-2 8 2 4 1ZM-4-2-8 2-4 1Z'),
+  turtle: new Path2D('M0-11C2-11 2-9 2-8 7-6 7 4 0 9-7 4-7-6-2-8-2-9-2-11 0-11ZM6-5 11-8 7-2ZM-6-5-11-8-7-2ZM5 5 8 9 3 7ZM-5 5-8 9-3 7Z') };
+function drawWild(L, t) {
+  if (off.wild) return;
+  for (const s of wild) { const x = sx(X(s.lon)), y = sy(Y(s.lat)), on = sel === 'w' + s.id; if (x < -30 || y < -30 || x > W + 30 || y > H + 30) continue;
+    const k = calm ? .5 : (t / 2600 + s.lat * 99) % 1; g.beginPath(); g.arc(x, y, 14 + k * 14, 0, TAU); g.strokeStyle = `rgba(255,255,255,${.7 * (1 - k)})`; g.lineWidth = 2; g.stroke();
+    g.beginPath(); g.arc(x, y, 17, 0, TAU); g.fillStyle = '#fff'; g.fill(); if (on || s.blurred) { g.setLineDash(s.blurred ? [4, 4] : []); g.lineWidth = on ? 3 : 1.5; g.strokeStyle = '#0d2b30'; g.stroke(); g.setLineDash([]) }
+    g.save(); g.translate(x, y); g.rotate(.5); g.fillStyle = '#1d3a48'; g.fill(FIG[s.kind] || FIG.seal); g.restore() }
+}
+
+// ---- weather
+const sprite = document.createElement('canvas'); { sprite.width = sprite.height = 256; const c = sprite.getContext('2d'); let s = 3; const R = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 26; i++) { const x = 60 + R() * 136, y = 80 + R() * 96, r = 26 + R() * 34, a = c.createRadialGradient(x, y, 0, x, y, r); a.addColorStop(0, '#fff5'); a.addColorStop(1, '#fff0'); c.fillStyle = a; c.fillRect(0, 0, 256, 256) } }
+const drops = Array.from({ length: 420 }, (_, i) => ({ x: (i * 7919 % 997) / 997, y: (i * 6101 % 991) / 991, k: .5 + (i * 31 % 50) / 100 }));
+function drawWeather(L, t) {
+  if (!wx) return; const s = calm ? 0 : t / 1000, to = ((wx.from ?? 270) + 180) * Math.PI / 180, ux = Math.sin(to), uy = -Math.cos(to), v = wx.wind || 0;
+  if (radarImg && !forceWx) { const x = sx(X(-74.28)), y = sy(Y(40.92)); g.globalAlpha = .45; g.drawImage(radarImg, x, y, sx(X(-73.70)) - x, sy(Y(40.40)) - y); g.globalAlpha = 1 }
+  const n = Math.round((wx.kind === 'clear' ? 0 : wx.cloud / 100) * 9), S = 7600 * cam.z; g.globalAlpha = L.night ? .1 : .3;
+  for (let i = 0; i < n; i++) { const span = 42000, m = (a, b) => ((a % b) + b) % b, x = m(i * 9100 + ux * s * (30 + v * 6), span) - span / 2, y = m(i * 15700 + uy * s * (30 + v * 6), span) - span / 2 + 3000, a = sx(x), b = sy(y); if (a > -S && b > -S && a < W + S && b < H + S) g.drawImage(sprite, a - S / 2, b - S / 2, S * 1.2, S) }
+  g.globalAlpha = 1;
+  const hard = wx.kind === 'storm' ? 1 : wx.kind === 'rain' || wx.kind === 'snow' ? Math.min(1, .35 + (wx.mm || 0) / 6) : 0;
+  if (hard) { const snow = wx.kind === 'snow', q = Math.round(drops.length * hard); g.strokeStyle = L.night ? '#cfe6f080' : '#f4fbffb0'; g.fillStyle = '#fffe'; g.lineWidth = 1.2; g.beginPath();
+    for (let i = 0; i < q; i++) { const d = drops[i], sp = snow ? 60 : 620, w = v * (snow ? 4 : 9), x = ((d.x * W + ux * w * s * d.k) % W + W) % W, y = (d.y * H + sp * s * d.k) % H; if (snow) { g.moveTo(x + 2, y); g.arc(x, y, 1 + d.k * 1.6, 0, TAU) } else { g.moveTo(x, y); g.lineTo(x - ux * w * .02, y - 13 * d.k) } } snow ? g.fill() : g.stroke() }
+  if (wx.kind === 'fog') { g.fillStyle = L.night ? '#8fa7ab66' : '#eef3f2a0'; g.fillRect(0, 0, W, H) }
+}
+function drawChop(t) { // whitecaps drift downwind; more of them when it blows
+  if (!wx || aerial) return; const v = wx.wind || 0, n = Math.min(240, Math.round(v * 9)), to = ((wx.from ?? 270) + 180) * Math.PI / 180, s = calm ? 0 : t / 1000, cell = 34; let k = 0;
+  g.save(); g.setTransform(cam.z * D, 0, 0, cam.z * D, (W / 2 - cam.x * cam.z) * D, (H / 2 - cam.y * cam.z) * D); g.clip(seaClip, 'evenodd'); g.setTransform(D, 0, 0, D, 0, 0);
+  g.strokeStyle = '#ffffff66'; g.lineWidth = 1.3; g.lineCap = 'round'; g.beginPath(); const a = Math.cos(to), b = Math.sin(to);
+  for (let i = 0; i < n; i++) { const d = drops[i], p = (s * (.12 + d.k * .1) + d.x * 7) % 1, x = ((d.x * W * 3 + i * cell - cam.x * cam.z + b * p * 26) % W + W) % W, y = ((d.y * H * 3 - cam.y * cam.z - a * p * 26) % H + H) % H, q = 2 + 4 * Math.sin(p * Math.PI); g.moveTo(x - a * q, y - b * q); g.quadraticCurveTo(x + b * 2, y - a * 2, x + a * q, y + b * q) }
+  g.stroke(); g.restore();
+}
+const seaClip = new Path2D; { const b = M.bounds; seaClip.rect(b[0] - 9e4, b[1] - 9e4, b[2] - b[0] + 18e4, b[3] - b[1] + 18e4); seaClip.addPath(land) }
+
+// ---- main loop
+let last = 0, L = light(), lt = 0;
+function tick(t) {
+  const dt = Math.min(.1, (t - last) / 1000); last = t;
+  if (t - lt > 3000 || !lt) { lt = t || 1; L = light(); document.documentElement.classList.toggle('night', L.h < 2) }
+  if (demo) sim(); step(dt);
+  const b = follow && boats.get(sel); if (b) look(b.px, b.py);
+  drawBase(L); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(base, 0, 0); g.setTransform(D, 0, 0, D, 0, 0);
+  drawChop(t); drawBoats(L); drawWild(L, t); drawWeather(L, t); requestAnimationFrame(tick);
+}
+
+// ---- panel
+const secs = s => s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+const DIR = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], dir = d => d == null ? '–' : DIR[Math.round(d / 45) % 8];
+const clock = t => new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+let chipKey = '';
+function chips() {
+  const n = {}; for (const b of boats.values()) n[b.op] = (n[b.op] || 0) + 1; n.wild = wild.length;
+  const k = JSON.stringify([n, off]); if (k === chipKey) return; chipKey = k;
+  $('chips').innerHTML = Object.keys(OPS).filter(o => n[o] || ['nycf', 'sif', 'wild'].includes(o)).map(o => `<button data-op="${o}" aria-pressed="${!off[o]}"><i style="background:${OPS[o][1]}"></i>${OPS[o][0]} ${n[o] || 0}</button>`).join('');
+}
+function card() {
+  const el = $('card'); $('find').hidden = view !== 'list'; $('find').style.display = view === 'list' ? '' : 'none'; $('list').hidden = view !== 'list' || $('more').ariaExpanded !== 'true';
+  let h = '';
+  if (view === 'info') {
+    h = `<h2>${demo ? 'This is a simulation' : 'Live sources'}</h2>`;
+    h += demo ? `<p>Boats follow real ferry landings and realistic water paths, but their positions, the weather and the animal sightings are made up. Run the app on your computer to see the real harbor.</p>`
+      : status.map(s => `<div class="src"><span>${esc(s.name)}</span><b>${s.ok ? secs((Date.now() - s.at) / 1000) : s.ok === null ? 'Starting' : 'Down: ' + esc(s.error)}</b></div>`).join('');
+    if (demo) h += `<div id="try"><div class="row" style="margin-bottom:8px">Sky ${[['', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['fog', 'Fog']].map(([k, n]) => `<button class="btn" data-wx="${k}" aria-pressed="${(forceWx || '') === k}">${n}</button>`).join('')}</div><div class="row">Light ${[['', 'Now'], ['40', 'Day'], ['0', 'Dusk'], ['-20', 'Night']].map(([k, n]) => `<button class="btn" data-sun="${k}" aria-pressed="${String(forceSun ?? '') === k}">${n}</button>`).join('')}</div></div>`;
+    h += `<p id="credit">Shoreline and neighborhoods: NYC Open Data, US Census.${demo ? '' : ' Ships: Open Waters AIS. Radar: NOAA via Iowa State. Wildlife: iNaturalist.' + (aerial ? ' Aerial: USGS.' : '')} ${credit.map(esc).join(' ')} Not for navigation.</p><button class="btn" data-close>Back</button>`;
+  } else if (view === 'boat') {
+    const b = boats.get(sel); if (!b) { h = `<h2>Signal lost</h2><p>This boat has not reported for 15 minutes.</p><button class="btn" data-close>Back</button>` }
+    else { const moving = b.sog > .7;
+      h = `<h2>${esc(b.name)}</h2><p>${esc(b.route || (FERRY(b.op) ? OPS[b.op][0] : b.kind))}${b.guess ? ' (operator guessed from its stops)' : ''}${b.dest ? ', to ' + esc(b.dest) : ''}</p>
+      <dl><div><dt>Speed</dt><dd>${b.sog == null ? '–' : moving ? Math.round(b.sog * 1.151) + ' mph' : 'Stopped'}</dd></div><div><dt>${b.next ? 'Next stop' : 'Heading'}</dt><dd>${b.next ? esc(b.next) : moving ? dir(b.cog) : '–'}</dd></div><div><dt>${b.eta ? 'Due' : 'Reported'}</dt><dd>${b.eta ? clock(b.eta) : secs(age(b))}</dd></div></dl>
+      <p>${stale(b) ? 'Signal is old, so this is where it was last seen. ' : ''}Position reported ${secs(age(b))}${demo ? ' (simulated)' : ', ' + esc(b.src)}</p>
+      <div class="row" style="margin-top:10px"><button class="btn main" id="fol" data-fol aria-pressed="${follow}">${follow ? 'Stop following' : 'Follow'}</button><button class="btn" data-close>Back</button></div>` }
+  } else if (view === 'wild') {
+    const s = wild.find(w => 'w' + w.id === sel); if (s) h = `<h2>${esc(s.name)}</h2><p>${demo ? 'Sample sighting, not a real one' : `Seen ${esc(new Date(s.when).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', ...(String(s.when).includes('T') ? { hour: 'numeric', minute: '2-digit' } : { timeZone: 'UTC' }) }))}`}. It may have moved since.</p>${s.blurred ? '<p>The exact spot is hidden to protect the animal, so this is approximate.</p>' : ''}<div class="row" style="margin-top:10px">${s.url ? `<a class="btn main" href="${esc(s.url)}" target="_blank" rel="noopener">See the photo</a>` : ''}<button class="btn" data-close>Back</button></div>`;
+  }
+  if (el._h !== h) { const f = document.activeElement?.id; el.innerHTML = el._h = h; if (f === 'fol') $('fol')?.focus({ preventScroll: true }) }
+  if (!$('list').hidden) { const q = $('q').value.trim().toLowerCase(), l = [...boats.values()].filter(b => shown(b) && (!q || `${b.name} ${b.route} ${OPS[b.op][0]} ${b.kind} ${b.next}`.toLowerCase().includes(q))).sort((a, b) => FERRY(b.op) - FERRY(a.op) || a.name.localeCompare(b.name, 'en', { numeric: true })).slice(0, 120);
+    const t = l.map(b => `<li><button data-id="${esc(b.id)}"><i style="background:${OPS[b.op][1]}"></i><span><b>${esc(b.name)}</b><small>${esc(b.route || (FERRY(b.op) ? OPS[b.op][0] : b.kind))}</small></span><span>${b.sog > .7 ? Math.round(b.sog * 1.151) + ' mph ' + dir(b.cog) : 'Stopped'}</span></button></li>`).join('') || '<li>No boats match.</li>'; if ($('list')._h !== t) $('list').innerHTML = $('list')._h = t }
+}
+function pick(id) { sel = id; follow = false; view = !id ? 'list' : id[0] === 'w' ? 'wild' : 'boat'; card() }
+function weatherText() {
+  if (!wx) return; $('temp').textContent = Math.round(wx.temp) + '°'; $('sky').textContent = wx.text + (wx.feels != null && Math.abs(wx.feels - wx.temp) >= 3 ? `, feels like ${Math.round(wx.feels)}°` : '');
+  $('wind').textContent = wx.wind == null ? '' : wx.wind < 1 ? 'Calm' : `Wind ${dir(wx.from)} ${Math.round(wx.wind)} mph` + (wx.gust > wx.wind + 8 ? `, gusts ${Math.round(wx.gust)}` : '');
+}
+function badge() {
+  $('clock').textContent = clock(now()); const b = $('badge'), n = [...boats.values()].filter(b => FERRY(b.op)).length;
+  const core = status.filter(s => /GPS|radio/.test(s.name)), good = core.filter(s => s.ok).length;
+  b.className = demo ? '' : !lost && good === 2 ? 'live' : 'bad'; $('mode').textContent = demo ? 'Simulated' : lost ? 'Reconnecting' : good === 2 ? `Live, ${n} ferries` : good ? 'Partly down' : status.length && core.every(s => s.ok === null) ? 'Starting' : 'No live positions';
+}
+setInterval(() => { badge(); chips(); card() }, 1000);
+
+// ---- input
+{ const P = new Map; let moved = 0, pin = 0;
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); if (P.size === 1) moved = 0; pin = 0 };
+  cv.onpointermove = e => { const o = P.get(e.pointerId); if (!o) return; const dx = e.clientX - o[0], dy = e.clientY - o[1]; P.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 8 && P.size === 1) { follow = false; cam.x -= dx / cam.z; cam.y -= dy / cam.z; clampCam() }
+    if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); cam.x -= dx / 2 / cam.z; cam.y -= dy / 2 / cam.z; if (pin) zoom(d / pin, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pin = d; moved = 99 } };
+  cv.onpointercancel = e => P.delete(e.pointerId);
+  cv.onpointerup = e => { P.delete(e.pointerId); pin = 0; if (moved > 8) return; let best = null, bd = 30;
+    if (!off.wild) for (const w of wild) { const d = Math.hypot(sx(X(w.lon)) - e.clientX, sy(Y(w.lat)) - e.clientY); if (d < bd) { bd = d; best = 'w' + w.id } }
+    for (const b of boats.values()) if (shown(b)) { const d = Math.hypot(sx(b.px) - e.clientX, sy(b.py) - e.clientY) - (FERRY(b.op) ? 6 : 0); if (d < bd) { bd = d; best = b.id } } pick(best) };
+  cv.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0016), e.clientX, e.clientY) }, { passive: false });
+  cv.onkeydown = e => { const s = 60 / cam.z, k = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (k) { follow = false; cam.x += k[0]; cam.y += k[1]; clampCam(); e.preventDefault() } else if ('+='.includes(e.key)) zoom(1.4); else if (e.key === '-') zoom(1 / 1.4) } }
+$('zin').onclick = () => zoom(1.6); $('zout').onclick = () => zoom(1 / 1.6); $('home').onclick = () => { follow = false; home() };
+$('air').onclick = () => { aerial = !aerial; $('air').ariaPressed = aerial; baseKey = '' };
+$('badge').onclick = () => { view = view === 'info' ? 'list' : 'info'; sel = null; card() };
+$('chips').onclick = e => { const o = e.target.closest('button')?.dataset.op; if (!o) return; off[o] = !off[o]; try { localStorage.harborOff = JSON.stringify(off) } catch {} chips(); card() };
+$('more').onclick = () => { const o = $('more').ariaExpanded !== 'true'; $('more').ariaExpanded = o; $('more').textContent = o ? 'Hide' : 'List'; card() };
+$('q').oninput = () => { $('more').ariaExpanded = 'true'; $('more').textContent = 'Hide'; card() };
+$('list').onclick = e => { const id = e.target.closest('button')?.dataset.id, b = boats.get(id); if (!b) return; pick(id); follow = true; if (zl() < 12.5) cam.z *= 2 ** (12.8 - zl()); card(); $('body').scrollTop = 0 };
+$('card').onclick = e => { const b = e.target.closest('button'); if (!b) return; if ('close' in b.dataset) pick(null); else if ('fol' in b.dataset) { follow = !follow; card() }
+  else if ('wx' in b.dataset) { forceWx = b.dataset.wx || null; demoSky(); card() } else if ('sun' in b.dataset) { forceSun = b.dataset.sun === '' ? null : +b.dataset.sun; lt = 0; card() } };
+
+// ---- simulation, used only when there is no live server behind the page
+const SIM = []; let simAt = 0;
+function buildSim() {
+  const NAMES = { nycf: 'NYC Ferry boat', sif: 'Staten Island boat', nyww: 'NY Waterway boat', gov: 'Island boat', other: '' }, count = {};
+  for (const r of M.routes) { const kn = { sif: 16, nycf: 24, nyww: 18, gov: 9, other: 9 }[r.op] * .5144, plan = [], n = r.s.length; let t = 0;
+    const seq = [...r.legs.map((l, i) => [l, r.s[i + 1]]), ...r.legs.map((l, i) => [[...l].reverse(), r.s[i]]).reverse()];
+    for (const [l, to] of seq) { const d = [0]; for (let i = 1; i < l.length; i++) d.push(d[i - 1] + Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1])); const len = d.at(-1), T = len / kn + 30, wait = r.op === 'other' ? 20 : r.op === 'sif' ? 420 : 75; plan.push({ l, d, len, T, wait, to, t0: t, kn }); t += T + wait }
+    for (let i = 0; i < r.boats; i++) { count[r.op] = (count[r.op] || 0) + 1; SIM.push({ r, plan, T: t, o: t * i / r.boats + r.n.length * 37, id: 'd' + SIM.length, name: NAMES[r.op] ? `${NAMES[r.op]} ${count[r.op]}` : `${r.n} ${i + 1}` }) } }
+}
+function sim() {
+  const t = Date.now(); if (t - simAt < 2000) return; simAt = t;
+  upsert(SIM.map(b => { const s = (t / 1000 + b.o) % b.T, p = b.plan.findLast(p => p.t0 <= s), e = s - p.t0;
+    const f = Math.min(1, e / p.T), q = Math.max(0, Math.min(1, f < .08 ? f * f / .16 / .92 : f > .92 ? 1 - (1 - f) ** 2 / .16 / .92 : (f - .04) / .92)) * p.len;
+    let i = 1; while (i < p.d.length - 1 && p.d[i] < q) i++; const a = p.l[i - 1], c = p.l[i], m = (q - p.d[i - 1]) / (p.d[i] - p.d[i - 1] || 1), x = a[0] + (c[0] - a[0]) * m, y = a[1] + (c[1] - a[1]) * m, go = f < 1;
+    const v = !go ? 0 : p.len / p.T / .92 / .5144 * Math.min(1, f / .08, (1 - f) / .08), at = M.stops[p.to];
+    return { id: b.id, name: b.name, op: b.r.op, route: b.r.n, kind: b.r.n, next: at?.n || '', eta: at?.n ? t + (p.T - Math.min(e, p.T)) * 1000 : null, dest: '', lat: M.lat0 - y / M.ky, lon: M.lon0 + x / M.kx, sog: v, cog: (Math.atan2(c[0] - a[0], a[1] - c[1]) * 180 / Math.PI + 360) % 360, at: t, len: b.r.op === 'sif' ? 95 : b.r.n === 'Cargo ship' ? 290 : 26, src: 'Simulated' } }));
+}
+function demoSky() { const k = forceWx; wx = { temp: { snow: 30, rain: 47, fog: 44 }[k] ?? 41, feels: { snow: 21, rain: 41, fog: 44 }[k] ?? 34, kind: k || 'clear', text: { rain: 'Rain', snow: 'Snow', fog: 'Fog' }[k] || 'Mostly clear', cloud: k ? 90 : 20, wind: { fog: 3, rain: 16 }[k] ?? 11, from: k === 'rain' ? 120 : 300, gust: k === 'rain' ? 27 : 17, mm: k === 'rain' ? 4 : 3 }; weatherText(); lt = 0 }
+function startDemo() { demo = true; buildSim(); sim(); demoSky(); wild = [{ id: 1, kind: 'whale', name: 'Humpback whale', lat: 40.545, lon: -74.005 }, { id: 2, kind: 'seal', name: 'Harbor seal', lat: 40.6605, lon: -74.058 }, { id: 3, kind: 'seal', name: 'Harbor seal', lat: 40.797, lon: -73.905 }] }
+
+// ---- live
+let lost = false;
+function apply(w, radar) {
+  if (w.weather) { wx = w.weather; weatherText(); lt = 0 } else $('sky').textContent = 'Weather not available yet';
+  wild = w.sightings || []; credit = w.credit || []; const a = w.alerts?.[0]; $('alert').hidden = !a; if (a) $('alert').textContent = a.event;
+  if (w.radarAt && w.radarAt !== apply.r) { apply.r = w.radarAt; const i = new Image; i.onload = () => { radarImg = i }; i.src = radar }
+  if (!w.radarAt || Date.now() - w.radarAt > 20 * 60e3) radarImg = null;
+}
+async function world() {
+  const r = await fetch('api/world'); if (!r.ok) throw 0; const w = await r.json(); if (!w.live) throw 0; apply(w, 'api/radar.png?' + w.radarAt);
+}
+function stream() {
+  const s = new EventSource('api/stream'); s.onerror = () => { lost = true; badge() };
+  s.onmessage = e => { lost = false; const m = JSON.parse(e.data); skew = m.now - Date.now(); status = m.status; upsert(m.boats); badge(); chips() };
+}
+async function start() {
+  size(); addEventListener('resize', () => { size(); clampCam() });
+  try { await world(); $('air').hidden = false; stream(); setInterval(() => world().catch(() => {}), 15000) } catch {
+    if (!window.HARBOR || /demo/.test(location.search) || !window.HARBOR_CONFIG) startDemo();
+    else { $('air').hidden = false; (await import('./live.mjs')).run(M, window.HARBOR_CONFIG, { boats: (b, s) => { status = s; upsert(b); badge(); chips() }, world: apply }) }
+  }
+  chips(); card(); badge(); home(); requestAnimationFrame(tick); document.fonts?.ready.then(() => { baseKey = '' });
+}
+start();
+}
+</script>
+</body>
+</html>
